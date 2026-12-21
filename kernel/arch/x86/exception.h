@@ -2,7 +2,7 @@
 #define EXCEPTION_H
 
 
-void exception_handler(unsigned int vector,unsigned int error_code);
+unsigned int* exception_handler(unsigned int vector,unsigned int error_code,unsigned int ip,unsigned int cs);
 
 
 #endif

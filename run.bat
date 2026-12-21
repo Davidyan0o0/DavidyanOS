@@ -1,2 +1,3 @@
 @echo off
-call scripts\run.bat
+call "%~dp0scripts\run.bat" %*
+exit /b %errorlevel%

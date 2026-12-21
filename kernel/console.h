@@ -3,6 +3,9 @@
 
 
 void console_init();
+typedef struct { char* output; unsigned int capacity; } CONSOLE_TARGET;
+CONSOLE_TARGET console_capture(char* output,unsigned int capacity);
+void console_putchar(char c);
 
 void print(char* str);
 

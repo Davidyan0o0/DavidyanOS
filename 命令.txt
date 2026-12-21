@@ -1,3 +1,12 @@
+构建与启动（PowerShell，先关闭虚拟机）
+.\build.bat             构建 out/os.img，默认 VBE 1024x768，内核加载至 0x100000
+                       所有构建均内置 kernel/ai_key.local.h 中的 NVIDIA_API_KEY 字符串，无需开机输入
+                       首次构建联网下载并校验 BearSSL 0.6 和 Mozilla CA 包，缓存于输出目录的 tls 下
+.\build.bat --video 800  构建 800x600 真彩版本；--video 0 强制使用 VGA
+.\run.bat               用 QEMU 启动 out/os.img
+py -3 scripts/test_os.py 在镜像临时副本上运行回归测试
+                       构建时迁移旧版 DiskFS。首次升级前建议备份镜像，遇到数据冲突时不要格式化
+
 ramfs
 touch <file>          创建空文件
 write <file> <text>   创建或覆盖文件内容
@@ -5,3 +14,98 @@ append <file> <text>  追加内容
 cat <file>            查看文件
 rm <file>             删除文件
 ls                    列出文件
+
+内存和内核任务
+e820                  显示 BIOS 物理内存表
+mem                   查看物理页、虚拟页和小堆用量
+valloc <pages>        申请虚拟内存，单位 4 KiB，返回块编号（例如 valloc 1024）
+vfree <id>            按编号释放 valloc 申请的块
+vmtest                验证分页保护、跨页表读写和回收
+ps                    列出内核线程（R0）、用户进程（R3）、切换次数和工作计数
+spawn                 启动一个由 PIT 抢占的计数任务
+kill <id>             停止指定计数任务或后台用户进程，不影响系统线程
+tasktest              测试抢占与任务栈回收
+
+用户程序（DiskFS /bin 下独立的静态 i386 ELF32 程序，非 Linux ABI）
+run hello             在 Ring 3 打印进程号和 PIT 计数
+run /bin/hello.elf hi  直接从磁盘加载，支持指定其他 ELF 路径
+run upper hello os    输出 HELLO OS
+run wc hello os       统计输入文本的单词数和字节数，按空格分词
+run clock             启动后台进程，每秒唤醒一次。用 ps 查看 work，kill <id> 停止
+run mem               验证用户内存申请、清零与释放
+run ipc               创建子进程，收发 ping/pong，等待退出码 42
+run write /note.txt hello disk   授权写入指定文件，不允许写入 /bin
+run read /note.txt    读取文件，最多显示 512 字节的可打印预览
+usertest              验证并发进程的私有数据、系统调用参数检查、页故障隔离与资源回收
+
+DiskFS v3 持久化磁盘（128 个文件和目录条目，单文件上限 65536 字节，按需分配 512 字节块）
+dfs space             查看空闲字节。替换文件时需要足够空闲块先写入新版本
+dfs ls                列出当前目录；路径支持 /、. 和 ..
+dfs mkdir <path>      创建目录
+dfs cd <path>         切换目录
+dfs pwd               查看当前目录
+dfs write <path> <text>  创建或覆盖文件
+dfs add <path> <text>    直接追加到磁盘文件
+dfs cat <path>        读取文件
+dfs cp <src> <dest>   复制文本或二进制文件，不覆盖已有目标
+dfs rm <path>         删除文件或空目录
+dfs open <path>       打开编辑缓冲区；之后切换目录不改变保存目标
+dfs edit <text>       替换编辑缓冲区内容
+dfs append <text>     追加到编辑缓冲区，未保存前不写磁盘
+dfs view              查看编辑缓冲区
+dfs status            查看打开的路径、字节数和修改状态
+dfs save              保存修改
+dfs discard           丢弃修改并关闭编辑缓冲区
+dfs format            仅显示警告。确认命令 dfs format erase 会清空包括 /bin 在内的所有文件
+                      重新构建会恢复随系统提供的 ELF 程序，不会恢复被删除的个人文件
+
+高清桌面和中文显示
+video                 查看实际显示模式。若 BIOS 不支持指定的 VBE 模式将回退 VGA
+cn                    检查 UTF-8 中文显示；构建机缺少中文字库时仅提供界面常用字
+desktop               启动高清桌面。空桌面按 1 至 5 或点底栏，拖动标题栏，Esc 逐个关窗后退出
+1 计算器              32 位整数，支持 + - * / %，Enter 求值，C 清空
+2 记事本              1 至 9 打开，Backspace 返回，左右方括号翻页，N 新建，Enter 编辑，Tab 保存
+                      支持 UTF-8 文件、鼠标定位和插入“你好世界”，没有中文输入法
+3 任务管理器          R 刷新，A 启动计数任务，数字选择任务，S 后按 Y 停止（系统任务受保护）
+4 设置                1 至 3 切换配色，4 至 6 切换壁纸，R 还原。设置在本次启动中保留
+5 图形终端            help 查看支持的命令，Enter 执行，Tab 调出上次命令
+
+兼容桌面
+desktop legacy        进入 320x200 桌面。左键拖动标题栏、点击 X 关闭、任务栏重新打开
+                      若命令行有未保存修改，请先 dfs save 或 dfs discard
+                      Files 默认显示 RAMFS，点击标题栏 DiskFS 或按 Tab 切换至持久化磁盘
+                      从 Shell 当前目录开始，单击或按 1 至 5 打开条目，Backspace 返回，左右方括号翻页
+                      点击 + New 或按 n，输入文件名后按 Enter（1 至 23 个字符，不含空格和 /）
+                      在预览中点 Edit 或按 Enter；单击正文定位，Enter 换行，Backspace 删除，Tab 保存
+                      仅支持 ASCII 文本。编辑中 Esc 取消，若有改动按 Y 丢弃、N 或 Esc 保留草稿
+                      非编辑状态 Esc 返回命令行；桌面内浏览目录不会改变 Shell 当前路径
+
+网络（默认 QEMU NE2000 ISA，10.0.2.15/24）
+net                   查看网卡和实际收发计数
+ping 10.0.2.2         测试虚拟网关的 ICMP 回应
+arp                   查看 ARP 地址缓存
+listen 40000          绑定 UDP 接收端口
+udp <ip> <port> <text>  从 40000 端口发送 UDP 报文
+recv 40000            读取一条已收到的 UDP 报文
+sockets               查看绑定的 UDP 端口
+close 40000           关闭 UDP 端口
+dhcp                  手动请求 IPv4 地址；收到 ACK 后应用，失败保留原配置，不自动续租
+dns <name>            查询 IPv4 A 记录（UDP）；localhost、os.local、gateway.local 为本地别名
+dns <name> <ip> [port]   使用指定 DNS 服务器，默认端口 53
+http <host> [port] [/path]   明文 HTTP/1.0 GET，默认端口 80、路径 /
+                      例如宿主机已在本机 8080 端口运行 HTTP 服务时输入 http 10.0.2.2 8080 /
+                      一次一个请求，响应头和正文共缓冲至多 4095 字节，控制台只显示状态与正文预览
+https <域名> [端口] [/路径]  TLS 1.2 + HTTP/1.1 GET，默认 443，校验证书链、域名和有效期
+                      只收文本，正文小于 64 KiB，不跟随重定向。TCP 等待时按 Esc 取消
+
+AI Agent（文字 Shell 或高清桌面的 5 号终端）
+实机条件              传统 BIOS/CSM，NE2000 ISA（I/O 0x300），CPU 支持 RDRAND，RTC 设置为 UTC
+                      在 Shell 先执行 net、dhcp、https integrate.api.nvidia.com /v1/models
+                      如果 net 显示 hardware=none，需对应的实机网卡驱动；不通过宿主机转发
+ai                    查看帮助。问题、最近最多 4 轮问答和所需的只读诊断会发送给 NVIDIA
+ai status             显示默认模型和密钥配置状态，不显示密钥，也不消耗请求额度
+ai key                可选：隐藏输入临时替换本次开机使用的密钥，回车确认，Esc 取消
+ai how much RAM is free   询问当前内存使用量。模型可查询系统状态，不能读取文件或执行任意命令
+ai cn explain disk space  在 VBE 下用中文回答。每次提问最多查 4 次诊断，最多发 5 次请求
+ai reset              忘记会话上下文，不清除终端滚动记录；API 配额和限流由 NVIDIA 决定
+ai forget             同时清除内存中的密钥；不会擦除镜像中的默认密钥，重启后恢复

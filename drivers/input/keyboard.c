@@ -1,6 +1,5 @@
 #include "keyboard.h"
 
-#include "kernel/shell.h"
 #include "kernel/arch/x86/io.h"
 
 
@@ -115,6 +114,10 @@ static int left_shift_pressed = 0;
 static int right_shift_pressed = 0;
 static int caps_lock_enabled = 0;
 
+static char pending[128];
+static volatile unsigned int head;
+static volatile unsigned int tail;
+
 
 
 static int is_letter(char c)
@@ -138,7 +141,17 @@ return c-'a'+'A';
 
 void keyboard_init()
 {
+    head = tail = 0;
+    left_shift_pressed = right_shift_pressed = caps_lock_enabled = 0;
+}
 
+char keyboard_read(void)
+{
+    if(head==tail) return 0;
+    char c = pending[tail];
+    pending[tail] = 0;
+    tail = (tail+1)%sizeof(pending);
+    return c;
 }
 
 
@@ -151,6 +164,8 @@ unsigned char released;
 char c;
 
 
+/* A pending controller IRQ must not consume an auxiliary mouse byte. */
+if((inb(0x64)&0x21)!=1) return;
 scancode=inb(0x60);
 
 released = scancode & 0x80;
@@ -222,7 +237,12 @@ c = (left_shift_pressed || right_shift_pressed) ? keymap[scancode] : to_upper(ke
 if(c)
 {
 
-shell_handle_key(c);
+    unsigned int next = (head+1)%sizeof(pending);
+    if(next!=tail)
+    {
+        pending[head] = c;
+        head = next;
+    }
 
 }
 

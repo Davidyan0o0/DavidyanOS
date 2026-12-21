@@ -33,13 +33,14 @@ int ramdisk_read(unsigned int sector,char* out)
 
 int ramdisk_write(unsigned int sector,char* data)
 {
-    if(sector>=RAMDISK_SECTOR_COUNT)
+    unsigned int size = strlen(data);
+    if(sector>=RAMDISK_SECTOR_COUNT || size>=RAMDISK_SECTOR_SIZE)
     {
         return 0;
     }
 
     memset(sectors[sector],0,RAMDISK_SECTOR_SIZE);
-    memcpy(sectors[sector],data,strlen(data));
+    memcpy(sectors[sector],data,size);
     return 1;
 }
 

@@ -43,6 +43,9 @@ IDT_PTR idtp;
 // 硬件中断
 extern void irq0();
 extern void irq1();
+extern void irq12();
+extern void task_yield();
+extern void syscall_entry();
 
 extern void isr0();
 extern void isr1();
@@ -91,8 +94,7 @@ void idt_set_gate(int num,unsigned int handler)
     idt[num].zero=0;
 
 
-    idt[num].type_attr=
-        0x8E;
+    idt[num].type_attr = handler ? 0x8E : 0;
 
 
     idt[num].offset_high =
@@ -110,6 +112,7 @@ void idt_load()
         "lidt (%0)"
         :
         :"r"(&idtp)
+        :"memory"
     );
 
 }
@@ -166,6 +169,10 @@ void idt_init()
     // 注册硬件IRQ
     idt_set_gate(32,(unsigned int)irq0);
     idt_set_gate(33,(unsigned int)irq1);
+    idt_set_gate(44,(unsigned int)irq12);
+    idt_set_gate(48,(unsigned int)task_yield);
+    idt_set_gate(0x80,(unsigned int)syscall_entry);
+    idt[0x80].type_attr = 0xEE; /* DPL3 interrupt gate, IF clear on entry. */
 
 
 

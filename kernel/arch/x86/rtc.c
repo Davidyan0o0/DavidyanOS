@@ -42,21 +42,20 @@ void rtc_read_time(RTC_TIME* time)
     unsigned char status_b;
 
 
-    while(rtc_is_updating())
+    /* A missing RTC must not hang a TLS request. Retry across rollovers. */
+    for(unsigned int tries=0;;tries++)
     {
-
+        if(tries==100000) { *time = (RTC_TIME){0}; return; }
+        if(rtc_is_updating()) continue;
+        time->second = cmos_read(0x00);
+        time->minute = cmos_read(0x02);
+        time->hour = cmos_read(0x04);
+        time->day = cmos_read(0x07);
+        time->month = cmos_read(0x08);
+        time->year = cmos_read(0x09);
+        status_b = cmos_read(0x0B);
+        if(!rtc_is_updating() && time->second==cmos_read(0x00)) break;
     }
-
-
-    time->second = cmos_read(0x00);
-    time->minute = cmos_read(0x02);
-    time->hour = cmos_read(0x04);
-    time->day = cmos_read(0x07);
-    time->month = cmos_read(0x08);
-    time->year = cmos_read(0x09);
-
-
-    status_b = cmos_read(0x0B);
 
 
     if((status_b&0x04)==0)
@@ -72,11 +71,10 @@ void rtc_read_time(RTC_TIME* time)
     }
 
 
-    if((status_b&0x02)==0 && (time->hour&0x80))
+    if((status_b&0x02)==0)
     {
-
-        time->hour = ((time->hour&0x7F)+12)%24;
-
+        unsigned int hour = time->hour&0x7F;
+        time->hour = (hour==12 ? 0 : hour) + ((time->hour&0x80) ? 12 : 0);
     }
 
 

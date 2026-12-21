@@ -2,6 +2,7 @@
 
 
 extern exception_handler
+extern resume_frame
 
 
 %macro ISR_NO_ERROR 1
@@ -10,10 +11,7 @@ isr%1:
     cli
     push dword 0
     push dword %1
-    call exception_handler
-.halt:
-    hlt
-    jmp .halt
+    jmp exception_common
 %endmacro
 
 
@@ -22,12 +20,25 @@ global isr%1
 isr%1:
     cli
     push dword %1
-    call exception_handler
-.halt:
-    hlt
-    jmp .halt
+    jmp exception_common
 %endmacro
 
+exception_common:
+    cld
+    mov ax,0x10
+    mov ds,ax
+    mov es,ax
+    mov fs,ax
+    mov gs,ax
+    mov edx,esp
+    and esp,-16
+    push dword [edx+12] ; CS
+    push dword [edx+8]  ; EIP
+    push dword [edx+4]  ; error
+    push dword [edx]    ; vector
+    call exception_handler
+    ; A faulted user frame is abandoned, not retried.
+    jmp resume_frame
 
 ISR_NO_ERROR 0
 ISR_NO_ERROR 1

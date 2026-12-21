@@ -11,56 +11,26 @@ static void ramfs_clear_node(RAMFS_NODE* node)
     memset(node,0,sizeof(RAMFS_NODE));
 }
 
+static int ramfs_valid_name(char* name)
+{
+    return name[0] && strlen(name)<RAMFS_NAME_MAX;
+}
+
 static void ramfs_copy_name(char* dest,char* src)
 {
-    unsigned int i;
-
-    for(i=0;i<RAMFS_NAME_MAX-1 && src[i];i++)
-    {
-        dest[i] = src[i];
-    }
-
-    dest[i] = 0;
+    memcpy(dest,src,strlen(src)+1);
 }
 
-static unsigned int ramfs_copy_data(char* dest,char* src)
+static int ramfs_set_data(RAMFS_NODE* node,char* data)
 {
-    unsigned int i;
+    unsigned int size = strlen(data);
+    if(size>=RAMFS_DATA_MAX) return 0;
 
-    for(i=0;i<RAMFS_DATA_MAX-1 && src[i];i++)
-    {
-        dest[i] = src[i];
-    }
-
-    dest[i] = 0;
-    return i;
-}
-
-static unsigned int ramfs_append_data(RAMFS_NODE* node,char* src)
-{
-    unsigned int i = 0;
-
-    while(node->size<RAMFS_DATA_MAX-1 && src[i])
-    {
-        node->data[node->size] = src[i];
-        node->size++;
-        i++;
-    }
-
-    node->data[node->size] = 0;
-    return i;
-}
-
-static unsigned int ramfs_text_size(char* text)
-{
-    unsigned int size = 0;
-
-    while(text[size])
-    {
-        size++;
-    }
-
-    return size;
+    memcpy(node->data,data,size+1);
+    node->size = size;
+    node->external = 0;
+    node->external_data = 0;
+    return 1;
 }
 
 void ramfs_init()
@@ -107,7 +77,7 @@ int ramfs_create(char* name,char* data)
 {
     unsigned int i;
 
-    if(!mounted || name[0]==0 || ramfs_find(name)!=0)
+    if(!mounted || !ramfs_valid_name(name) || ramfs_find(name)!=0)
     {
         return 0;
     }
@@ -116,12 +86,10 @@ int ramfs_create(char* name,char* data)
     {
         if(!nodes[i].used)
         {
+            if(!ramfs_set_data(&nodes[i],data)) return 0;
             nodes[i].used = 1;
             nodes[i].directory = 0;
-            nodes[i].external = 0;
-            nodes[i].external_data = 0;
             ramfs_copy_name(nodes[i].name,name);
-            nodes[i].size = ramfs_copy_data(nodes[i].data,data);
             return 1;
         }
     }
@@ -133,14 +101,14 @@ int ramfs_create_external(char* name,char* data,unsigned int size)
 {
     unsigned int i;
 
-    if(!mounted || name[0]==0 || data==0 || ramfs_find(name)!=0)
+    if(!mounted || !ramfs_valid_name(name) || data==0 || ramfs_find(name)!=0)
     {
         return 0;
     }
 
     if(size==0)
     {
-        size = ramfs_text_size(data);
+        size = strlen(data);
     }
 
     for(i=0;i<RAMFS_FILE_MAX;i++)
@@ -165,7 +133,7 @@ int ramfs_mkdir(char* name)
 {
     unsigned int i;
 
-    if(!mounted || name[0]==0 || ramfs_find(name)!=0)
+    if(!mounted || !ramfs_valid_name(name) || ramfs_find(name)!=0)
     {
         return 0;
     }
@@ -214,10 +182,7 @@ int ramfs_write(char* name,char* data)
         return 0;
     }
 
-    node->external = 0;
-    node->external_data = 0;
-    node->size = ramfs_copy_data(node->data,data);
-    return 1;
+    return ramfs_set_data(node,data);
 }
 
 int ramfs_append(char* name,char* data)
@@ -229,20 +194,21 @@ int ramfs_append(char* name,char* data)
         return ramfs_create(name,data);
     }
 
-    if(node->directory)
+    unsigned int extra = strlen(data);
+    if(node->directory || node->size>=RAMFS_DATA_MAX || extra>=RAMFS_DATA_MAX-node->size)
     {
         return 0;
     }
 
     if(node->external)
     {
+        memcpy(node->data,node->external_data,node->size);
         node->external = 0;
         node->external_data = 0;
-        node->size = 0;
-        node->data[0] = 0;
     }
 
-    ramfs_append_data(node,data);
+    memcpy(node->data+node->size,data,extra+1);
+    node->size += extra;
     return 1;
 }
 
@@ -283,7 +249,7 @@ int ramfs_rename(char* old_name,char* new_name)
 {
     RAMFS_NODE* node = ramfs_find(old_name);
 
-    if(node==0 || new_name[0]==0 || ramfs_find(new_name)!=0)
+    if(node==0 || !ramfs_valid_name(new_name) || ramfs_find(new_name)!=0)
     {
         return 0;
     }
@@ -365,7 +331,7 @@ unsigned int ramfs_dir_count()
 
 unsigned int ramfs_capacity()
 {
-    return RAMFS_FILE_MAX*RAMFS_DATA_MAX;
+    return RAMFS_FILE_MAX*(RAMFS_DATA_MAX-1);
 }
 
 unsigned int ramfs_used_bytes()
@@ -375,7 +341,8 @@ unsigned int ramfs_used_bytes()
 
     for(i=0;i<RAMFS_FILE_MAX;i++)
     {
-        if(nodes[i].used)
+        /* Embedded assets are backed by the kernel, not the inline buffers. */
+        if(nodes[i].used && !nodes[i].external)
         {
             bytes += nodes[i].size;
         }

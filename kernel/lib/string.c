@@ -1,7 +1,8 @@
 #include "kernel/lib/string.h"
+#include <stdint.h>
 
 
-int strlen(char* text)
+int strlen(const char* text)
 {
 
     int length = 0;
@@ -21,7 +22,7 @@ int strlen(char* text)
 
 
 
-int strcmp(char* left,char* right)
+int strcmp(const char* left,const char* right)
 {
 
     while(*left && *right && *left==*right)
@@ -39,7 +40,7 @@ int strcmp(char* left,char* right)
 
 
 
-int strncmp(char* left,char* right,int count)
+int strncmp(const char* left,const char* right,int count)
 {
 
     int i;
@@ -85,11 +86,11 @@ void* memset(void* dest,int value,int count)
 
 
 
-void* memcpy(void* dest,void* src,int count)
+void* memcpy(void* dest,const void* src,int count)
 {
 
     unsigned char* dest_bytes = (unsigned char*)dest;
-    unsigned char* src_bytes = (unsigned char*)src;
+    const unsigned char* src_bytes = src;
     int i;
 
 
@@ -103,4 +104,20 @@ void* memcpy(void* dest,void* src,int count)
 
     return dest;
 
+}
+
+void* memmove(void* dest,const void* src,unsigned int count)
+{
+    unsigned char* out = dest;
+    const unsigned char* in = src;
+    if((uintptr_t)out<=(uintptr_t)in) return memcpy(dest,src,count);
+    while(count) { count--; out[count] = in[count]; }
+    return dest;
+}
+
+int memcmp(const void* left,const void* right,unsigned int count)
+{
+    const unsigned char *a = left,*b = right;
+    for(unsigned int i=0;i<count;i++) if(a[i]!=b[i]) return a[i]-b[i];
+    return 0;
 }

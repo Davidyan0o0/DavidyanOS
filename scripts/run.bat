@@ -1,7 +1,11 @@
 @echo off
 
-qemu-system-i386.exe -drive format=raw,file=out/os.img -net nic,model=ne2k_isa,macaddr=52:54:00:12:34:56 -net user
-
-echo Run OK
-
-pause
+setlocal
+set "image=%~dp0..\out\os.img"
+if not "%~1"=="" set "image=%~f1"
+if not exist "%image%" (
+    echo Missing boot image. Run build.bat first.
+    exit /b 1
+)
+qemu-system-i386.exe -vga std -drive "format=raw,file=%image%" -netdev user,id=net0 -device ne2k_isa,netdev=net0,mac=52:54:00:12:34:56
+exit /b %errorlevel%

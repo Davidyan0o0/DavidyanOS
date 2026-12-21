@@ -1,13 +1,11 @@
 #include "vga.h"
+#include "video.h"
+#include "vbe.h"
 
 
 #define VGA_MEMORY 0xB8000
 #define VGA_GRAPHICS_MEMORY 0xA0000
 
-#define VGA_WIDTH 80
-#define VGA_HEIGHT 25
-#define VGA_GRAPHICS_WIDTH 320
-#define VGA_GRAPHICS_HEIGHT 200
 #define VGA_FONT_BYTES 8192
 
 
@@ -26,6 +24,9 @@ int cursor_y = 0;
 static unsigned char vga_color = VGA_DEFAULT_COLOR;
 static int vga_graphics_mode = 0;
 static int vga_font_saved = 0;
+static int vbe;
+/* A zero cell denotes the second half of a double-width character. */
+static unsigned short characters[VGA_WIDTH*VGA_HEIGHT];
 
 
 
@@ -227,6 +228,11 @@ static void vga_restore_font()
 
 static void vga_update_cursor()
 {
+    if(vbe)
+    {
+        if(video_width()) vbe_cursor(cursor_x,cursor_y,vga_color);
+        return;
+    }
 
     unsigned short position =
         cursor_y*VGA_WIDTH+cursor_x;
@@ -257,6 +263,7 @@ static void vga_scroll()
 
             vga_buffer[(y-1)*VGA_WIDTH+x] =
                 vga_buffer[y*VGA_WIDTH+x];
+            if(vbe) characters[(y-1)*VGA_WIDTH+x] = characters[y*VGA_WIDTH+x];
 
         }
 
@@ -268,11 +275,13 @@ static void vga_scroll()
 
         vga_buffer[(VGA_HEIGHT-1)*VGA_WIDTH+x] =
             vga_entry(' ');
+        if(vbe) characters[(VGA_HEIGHT-1)*VGA_WIDTH+x] = ' ';
 
     }
 
 
     cursor_y = VGA_HEIGHT-1;
+    if(video_width()) vbe_scroll(vga_color);
 
 }
 
@@ -305,8 +314,33 @@ void vga_init()
 {
 
     vga_graphics_mode = 0;
+    vbe = vbe_boot();
+    if(vbe)
+    {
+        /* QEMU std VGA locks its VGA window to A0000..AFFFF in VBE modes.
+           Prefer B8000 when decoded, otherwise share the offscreen index bank. */
+        volatile unsigned short* probe = (volatile unsigned short*)VGA_MEMORY;
+        *probe = 0x0720;
+        if(*probe!=0x0720) vga_buffer = (unsigned short*)VGA_GRAPHICS_MEMORY;
+    }
     vga_clear();
 
+}
+
+static void redraw(int index)
+{
+    if(!characters[index] && index%VGA_WIDTH) index--;
+    vbe_cell(index%VGA_WIDTH,index/VGA_WIDTH,characters[index],vga_buffer[index]>>8);
+}
+
+void video_init(void)
+{
+    if(!vbe || !vbe_init()) return;
+    /* The early console has already logged into the legacy text mirror. */
+    vbe_clear(0);
+    for(int i=0;i<VGA_WIDTH*VGA_HEIGHT;i++)
+        if(characters[i] && (characters[i]!=' ' || vga_buffer[i]>>12)) redraw(i);
+    vga_update_cursor();
 }
 
 
@@ -338,6 +372,7 @@ void vga_clear()
             vga_buffer[index]
                 =
                 vga_entry(' ');
+            if(vbe) characters[index] = ' ';
 
         }
 
@@ -347,6 +382,7 @@ void vga_clear()
     cursor_x=0;
     cursor_y=0;
 
+    if(video_width()) vbe_clear(vga_color>>4);
     vga_update_cursor();
 
 }
@@ -356,8 +392,11 @@ void vga_clear()
 void vga_set_text_mode()
 {
 
-    vga_write_regs(vga_80x25_text_regs);
-    vga_restore_font();
+    if(!vbe)
+    {
+        vga_write_regs(vga_80x25_text_regs);
+        vga_restore_font();
+    }
     vga_graphics_mode = 0;
     vga_clear();
 
@@ -368,14 +407,22 @@ void vga_set_text_mode()
 void vga_set_graphics_mode()
 {
 
-    vga_save_font();
-    vga_write_regs(vga_320x200x256_regs);
+    if(!vbe)
+    {
+        vga_save_font();
+        vga_write_regs(vga_320x200x256_regs);
+    }
     vga_graphics_mode = 1;
     vga_clear_graphics(0);
 
 }
 
 
+
+void video_graphics(void)
+{
+    if(video_width()) vga_graphics_mode = 1;
+}
 
 int vga_is_graphics_mode()
 {
@@ -388,14 +435,23 @@ int vga_is_graphics_mode()
 
 void vga_clear_graphics(unsigned char color)
 {
+    unsigned char* dest = vga_graphics_buffer;
+    unsigned int count = VGA_GRAPHICS_WIDTH*VGA_GRAPHICS_HEIGHT;
+    asm volatile("cld; rep stosb" : "+D"(dest),"+c"(count) : "a"(color) : "memory");
+    if(video_width()) vbe_clear(color);
+}
 
-    unsigned int i;
 
-    for(i=0;i<VGA_GRAPHICS_WIDTH*VGA_GRAPHICS_HEIGHT;i++)
-    {
-        vga_graphics_buffer[i] = color;
-    }
 
+void vga_present(const unsigned char* frame)
+{
+    unsigned char* dest = vga_graphics_buffer;
+    unsigned int words = VGA_GRAPHICS_WIDTH*VGA_GRAPHICS_HEIGHT/4;
+
+    if(!vga_graphics_mode || !frame) return;
+    if(video_width()) vbe_present(frame);
+    asm volatile("cld; rep movsl"
+        : "+D"(dest),"+S"(frame),"+c"(words) :: "memory");
 }
 
 
@@ -409,6 +465,7 @@ void vga_put_pixel(int x,int y,unsigned char color)
     }
 
     vga_graphics_buffer[y*VGA_GRAPHICS_WIDTH+x] = color;
+    if(video_width()) vbe_rect(x,y,1,1,color);
 
 }
 
@@ -416,18 +473,19 @@ void vga_put_pixel(int x,int y,unsigned char color)
 
 void vga_fill_graphics_rect(int x,int y,int width,int height,unsigned char color)
 {
-
-    int px;
-    int py;
-
-    for(py=y;py<y+height;py++)
+    if(width<=0 || height<=0 || x>=VGA_GRAPHICS_WIDTH || y>=VGA_GRAPHICS_HEIGHT) return;
+    if(x<0) { width += x; x = 0; }
+    if(y<0) { height += y; y = 0; }
+    if(width<=0 || height<=0) return;
+    if(width>VGA_GRAPHICS_WIDTH-x) width = VGA_GRAPHICS_WIDTH-x;
+    if(height>VGA_GRAPHICS_HEIGHT-y) height = VGA_GRAPHICS_HEIGHT-y;
+    for(int py=y;py<y+height;py++)
     {
-        for(px=x;px<x+width;px++)
-        {
-            vga_put_pixel(px,py,color);
-        }
+        unsigned char* dest = vga_graphics_buffer+py*VGA_GRAPHICS_WIDTH+x;
+        int count = width;
+        asm volatile("cld; rep stosb" : "+D"(dest),"+c"(count) : "a"(color) : "memory");
     }
-
+    if(video_width()) vbe_rect(x,y,width,height,color);
 }
 
 
@@ -435,6 +493,11 @@ void vga_fill_graphics_rect(int x,int y,int width,int height,unsigned char color
 void vga_set_palette_color(unsigned char index,unsigned char r,unsigned char g,unsigned char b)
 {
 
+    if(vbe)
+    {
+        vbe_palette(index,r,g,b);
+        return;
+    }
     outb(0x3C8,index);
     outb(0x3C9,(unsigned char)(r>>2));
     outb(0x3C9,(unsigned char)(g>>2));
@@ -446,67 +509,59 @@ void vga_set_palette_color(unsigned char index,unsigned char r,unsigned char g,u
 
 
 
+static void write_cell(int index,unsigned int code,unsigned char attr)
+{
+    if(!vbe)
+    {
+        vga_buffer[index] = vga_entry_color((char)code,attr);
+        return;
+    }
+    /* Clear orphan halves when an absolute write overlaps a wide glyph. */
+    int wide = code>=128;
+    if(!characters[index] && index%VGA_WIDTH)
+    {
+        characters[index-1] = ' ';
+        vga_buffer[index-1] = vga_entry_color(' ',attr);
+        if(video_width()) redraw(index-1);
+    }
+    int last = index+wide;
+    if(characters[last]>=128)
+    {
+        characters[last+1] = ' ';
+        vga_buffer[last+1] = vga_entry_color(' ',attr);
+        if(video_width()) redraw(last+1);
+    }
+    characters[index] = code>0xFFFF ? 0xFFFD : code;
+    vga_buffer[index] = vga_entry_color(wide ? '?' : (char)code,attr);
+    if(wide)
+    {
+        characters[last] = 0;
+        vga_buffer[last] = vga_entry_color(' ',attr);
+    }
+    if(video_width()) redraw(index);
+}
+
+static void put_code(unsigned int code)
+{
+    if(vga_graphics_mode) return;
+    if(code=='\b') { vga_backspace(); return; }
+    int columns = vbe && code>=128 ? 2 : 1;
+    if(code=='\n' || cursor_x+columns>VGA_WIDTH)
+    {
+        if(video_width()) redraw(cursor_y*VGA_WIDTH+cursor_x);
+        vga_newline();
+        if(code=='\n') return;
+    }
+    write_cell(cursor_y*VGA_WIDTH+cursor_x,code,vga_color);
+    cursor_x += columns;
+    if(cursor_x>=VGA_WIDTH) vga_newline();
+    else vga_update_cursor();
+}
+
 void vga_put_char(char c)
 {
-
-
-    if(vga_graphics_mode)
-    {
-        return;
-    }
-
-
-    if(c=='\n')
-    {
-
-        vga_newline();
-
-        return;
-
-    }
-
-
-    if(c=='\b')
-    {
-
-        vga_backspace();
-
-        return;
-
-    }
-
-
-
-    int index =
-        cursor_y*VGA_WIDTH
-        +
-        cursor_x;
-
-
-
-    vga_buffer[index]
-        =
-        vga_entry(c);
-
-
-
-    cursor_x++;
-
-
-
-    if(cursor_x>=VGA_WIDTH)
-    {
-
-        vga_newline();
-
-        return;
-
-    }
-
-
-    vga_update_cursor();
-
-
+    if(vbe && (!c || (unsigned char)c>=128)) c = '?';
+    put_code((unsigned char)c);
 }
 
 
@@ -518,6 +573,7 @@ void vga_backspace()
 
     int index;
 
+    if(vga_graphics_mode) return;
 
     if(cursor_x==0 && cursor_y==0)
     {
@@ -527,6 +583,7 @@ void vga_backspace()
     }
 
 
+    if(video_width()) redraw(cursor_y*VGA_WIDTH+cursor_x);
     if(cursor_x==0)
     {
 
@@ -544,7 +601,12 @@ void vga_backspace()
 
     index = cursor_y*VGA_WIDTH+cursor_x;
 
-    vga_buffer[index] = vga_entry(' ');
+    if(vbe && !characters[index] && cursor_x>0)
+    {
+        cursor_x--;
+        index--;
+    }
+    write_cell(index,' ',vga_color);
 
     vga_update_cursor();
 
@@ -556,16 +618,12 @@ void vga_backspace()
 
 void vga_write(char* str)
 {
-
-    while(*str)
+    if(vbe)
     {
-
-        vga_put_char(*str);
-
-        str++;
-
+        const char* p = str;
+        while(*p) put_code(vbe_decode(&p));
     }
-
+    else while(*str) vga_put_char(*str++);
 }
 
 
@@ -599,7 +657,9 @@ void vga_put_at(int x,int y,char c,unsigned char color)
     }
 
 
-    vga_buffer[y*VGA_WIDTH+x] = vga_entry_color(c,color);
+    if(vbe && (!c || (unsigned char)c>=128)) c = '?';
+    write_cell(y*VGA_WIDTH+x,(unsigned char)c,color);
+    if(vbe && x==cursor_x && y==cursor_y) vga_update_cursor();
 
 }
 

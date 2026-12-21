@@ -1,6 +1,8 @@
 #include "kernel/system.h"
 
 #include "kernel/console.h"
+#include "kernel/fs/diskfs.h"
+#include "drivers/video/video.h"
 
 void system_print_info()
 {
@@ -8,20 +10,27 @@ void system_print_info()
     println("[System Info]");
     println("Kernel: DavidyanOS 0.8");
     println("Architecture: x86 protected mode");
-    println("Loader: LBA kernel load at sector 5, 96 sectors");
-    println("IRQ: timer IRQ0, keyboard IRQ1");
-    println("Timer: PIT 100Hz");
+    println("Loader: BIOS LBA/CHS, kernel at 0x100000");
+    println("IRQ: timer IRQ0, keyboard IRQ1, PS/2 mouse IRQ12");
+    println("Memory: BIOS E820, 4 KiB paging, kernel virtual memory");
+    println("Tasks: PIT 100 Hz, Ring 3 ELF, IPC and process wait");
     println("RTC: CMOS date/time reader");
     println("Power: reboot, shutdown, and halt commands");
     println("FS: ramfs with ls, cat, write, rm, fsinfo");
     println("Block: rd0 RAM disk, 32 sectors, 512 bytes each");
-    println("Disk: ATA PIO hd0 with persistent diskfs at LBA 256");
+    print("Disk: ATA PIO hd0, DiskFS v3 dynamic blocks at LBA ");
+    print_uint(DISKFS_BASE_LBA);
+    println("");
     println("USB: PCI USB controller scan and mass-storage diagnostics");
     println("Devices: kernel device registry with devs command");
-    println("Video: VGA color, boxes, rect drawing");
-    println("Images: PPM P3 parser with text-mode color rendering");
-    println("Network: NE2000 ISA hardware send path plus IPv4 config");
-    println("Shell: help, devs, disk, fs, gfx, net commands");
+    if(video_width())
+    {
+        print("Video: VBE "); print_uint(video_width()); print("x"); print_uint(video_height());
+        println("x32, UTF-8, desktop and applications");
+    }
+    else println("Video: VGA text, PPM and legacy desktop");
+    println("Network: NE2000, ARP, IPv4, ICMP, UDP, DHCP, DNS A, TCP, HTTP/HTTPS");
+    println("Shell: help, devs, dfs, mem, ps, run, desktop, net, ai (NVIDIA)");
     println("Author: Davidyan");
     println("");
 }

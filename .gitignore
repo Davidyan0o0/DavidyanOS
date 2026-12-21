@@ -1,1 +1,10 @@
 /kernel/fs/ramfs_assets.h
+/out/kernel/fs/ramfs_assets.h
+/out/*.o
+/out/user/
+/out/video_font.bin
+/out/tls/
+/out/obj/
+/out/private/
+/kernel/ai_key.local.h
+/scripts/__pycache__/

@@ -1,7 +1,28 @@
 #include "console.h"
 #include "../drivers/video/vga.h"
 
+static char* capture;
+static unsigned int remaining;
 
+CONSOLE_TARGET console_capture(char* output,unsigned int capacity)
+{
+    CONSOLE_TARGET previous = {capture,remaining};
+    capture = output;
+    remaining = capacity;
+    if(capture && remaining) *capture = 0;
+    return previous;
+}
+
+void console_putchar(char c)
+{
+    if(!capture) vga_put_char(c);
+    else if(remaining>1)
+    {
+        *capture++ = c;
+        *capture = 0;
+        remaining--;
+    }
+}
 
 void console_init()
 {
@@ -14,20 +35,16 @@ void console_init()
 
 void print(char* str)
 {
-
-    vga_write(str);
-
+    if(!capture) vga_write(str);
+    else while(*str && remaining>1) console_putchar(*str++);
 }
 
 
 
 void println(char* str)
 {
-
-    vga_write(str);
-
-    vga_write("\n");
-
+    print(str);
+    console_putchar('\n');
 }
 
 
@@ -42,7 +59,7 @@ void print_uint(unsigned int value)
     if(value==0)
     {
 
-        vga_put_char('0');
+        console_putchar('0');
         return;
 
     }
@@ -62,7 +79,7 @@ void print_uint(unsigned int value)
     {
 
         index--;
-        vga_put_char(buffer[index]);
+        console_putchar(buffer[index]);
 
     }
 
@@ -83,7 +100,7 @@ void print_hex(unsigned int value)
     for(shift=28;shift>=0;shift-=4)
     {
 
-        vga_put_char(digits[(value>>shift)&0xF]);
+        console_putchar(digits[(value>>shift)&0xF]);
 
     }
 }

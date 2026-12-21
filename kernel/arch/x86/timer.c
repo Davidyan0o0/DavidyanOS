@@ -4,10 +4,9 @@
 
 
 #define PIT_BASE_FREQUENCY 1193182
-#define TIMER_FREQUENCY 100
 
 
-static unsigned int timer_ticks = 0;
+static volatile unsigned int timer_ticks = 0;
 
 
 void timer_init()

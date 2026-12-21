@@ -121,6 +121,7 @@ void outsw(unsigned short port,void* addr,int count)
         "cld; rep outsw"
         :"+S"(addr),"+c"(count)
         :"d"(port)
+        :"memory"
     );
 
 }

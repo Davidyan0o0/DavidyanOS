@@ -54,7 +54,7 @@ chs_read:
     xor ax,ax
     mov es,ax
     mov ah,0x02          ; 读取扇区(BIOS CHS)
-    mov al,4             ; 读取4个扇区
+    mov al,LOADER_SECTORS
     mov ch,0             ; 柱面号
     mov cl,2             ; 扇区号
     mov dh,0             ; 磁头号
@@ -135,7 +135,7 @@ DAP:
     db 0x10        ; DAP大小(16字节)
     db 0x00        ; 保留
 
-    dw 4           ; 读取4个扇区
+    dw LOADER_SECTORS
 
     dw 0x8000      ; offset
     dw 0x0000      ; segment

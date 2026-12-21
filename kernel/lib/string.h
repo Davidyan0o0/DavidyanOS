@@ -2,15 +2,17 @@
 #define STRING_H
 
 
-int strlen(char* text);
+int strlen(const char* text);
 
-int strcmp(char* left,char* right);
+int strcmp(const char* left,const char* right);
 
-int strncmp(char* left,char* right,int count);
+int strncmp(const char* left,const char* right,int count);
 
 void* memset(void* dest,int value,int count);
 
-void* memcpy(void* dest,void* src,int count);
+void* memcpy(void* dest,const void* src,int count);
+void* memmove(void* dest,const void* src,unsigned int count);
+int memcmp(const void* left,const void* right,unsigned int count);
 
 
 #endif

@@ -1,10 +1,9 @@
 #include "kernel/memory/heap.h"
-
-
-#define HEAP_SIZE (64*1024)
+#include "kernel/arch/x86/interrupts.h"
 
 
 extern unsigned int _kernel_end;
+extern unsigned int _heap_end;
 
 
 static unsigned int heap_start = 0;
@@ -26,7 +25,7 @@ void heap_init()
 
     heap_start = align_up((unsigned int)&_kernel_end,16);
     heap_current = heap_start;
-    heap_end = heap_start+HEAP_SIZE;
+    heap_end = (unsigned int)&_heap_end;
 
 }
 
@@ -46,18 +45,20 @@ void* kmalloc(unsigned int size)
     }
 
 
+    unsigned int flags = irq_save();
     allocation = align_up(heap_current,16);
 
 
-    if(allocation+size>heap_end)
+    if(allocation>heap_end || size>heap_end-allocation)
     {
-
+        irq_restore(flags);
         return 0;
 
     }
 
 
     heap_current = allocation+size;
+    irq_restore(flags);
 
     return (void*)allocation;
 

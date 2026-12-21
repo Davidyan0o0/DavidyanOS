@@ -219,9 +219,9 @@ void image_display(IMAGE* image,int x,int y,int scale)
         scale = 1;
     }
 
-    for(py=0;py<image->height;py++)
+    for(py=0;py<image->height && y+(int)py*scale<VGA_HEIGHT;py++)
     {
-        for(px=0;px<image->width;px++)
+        for(px=0;px<image->width && x+(int)px*scale<VGA_WIDTH;px++)
         {
             index = py*image->width+px;
             color = image_vga_color(image->pixels[index]);
@@ -256,9 +256,9 @@ void image_display_graphics(IMAGE* image,int x,int y,int scale)
     vga_set_graphics_mode();
     image_init_palette();
 
-    for(py=0;py<image->height;py++)
+    for(py=0;py<image->height && y+(int)py*scale<VGA_GRAPHICS_HEIGHT;py++)
     {
-        for(px=0;px<image->width;px++)
+        for(px=0;px<image->width && x+(int)px*scale<VGA_GRAPHICS_WIDTH;px++)
         {
             index = py*image->width+px;
             color = image_vga_palette_color(image->pixels[index]);
