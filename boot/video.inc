@@ -98,10 +98,10 @@ video_setup:
     jnz .next
     mov [VIDEO_BOOT+8],ax
 
-    ; Place scanout 64 rows into VRAM. This leaves more than 128 KiB for
-    ; the legacy A0000 and B8000 apertures without aliasing visible pixels.
+    ; Use the default display origin. VMware can set the linear mode but
+    ; rejects display panning (4F07h); the VGA mirrors live in RAM instead.
     movzx eax,ax
-    imul edx,eax,VIDEO_HEIGHT+64
+    imul edx,eax,VIDEO_HEIGHT
     movzx ebx,word [VBE_INFO+18]
     shl ebx,16
     cmp edx,ebx
@@ -111,29 +111,14 @@ video_setup:
     jb .next
     add edx,ebx
     jc .next
-    shl eax,6
-    add eax,ebx
-    mov [VIDEO_BOOT+12],eax
+    mov [VIDEO_BOOT+12],ebx
 
     mov bx,[VIDEO_BOOT+10]
     or bx,0x4000
     mov ax,0x4f02
     call .bios
     jne .restore
-    xor bx,bx
-    xor cx,cx
-    mov dx,64
-    mov ax,0x4f07
-    call .bios
-    jne .restore
 
-    ; std VGA exposes only the A0000 bank while VBE is enabled. Confirm it
-    ; can hold the indexed frame (and the text mirror if B8000 is absent).
-    mov ax,0xa000
-    mov es,ax
-    mov word [es:0],0x0720
-    cmp word [es:0],0x0720
-    jne .restore
     mov word [VIDEO_BOOT+4],VIDEO_WIDTH
     mov word [VIDEO_BOOT+6],VIDEO_HEIGHT
     mov dword [VIDEO_BOOT],'VBE1'

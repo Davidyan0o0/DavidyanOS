@@ -3,7 +3,7 @@
 #include "vga.h"
 #include "kernel/memory/paging.h"
 
-/* boot/video.inc publishes this record only after setting the display start. */
+/* boot/video.inc publishes this record only after setting the linear mode. */
 struct video_boot {
     unsigned int magic;
     unsigned short width,height,pitch,mode;

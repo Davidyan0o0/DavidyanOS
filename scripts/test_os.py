@@ -14,6 +14,9 @@ import time
 from build import FS_LBA, FS_END as FS_LIMIT, KERNEL_LBA, MAX_KERNEL_SECTORS, SECTOR, boot_stages, write_image
 
 
+VBE_MIRROR = 0x10000  # Loader bounce buffer reused by drivers/video/vga.c
+
+
 def qmp(vm, command, **args):
     vm.stdin.write(json.dumps({"execute": command, "arguments": args}) + "\n")
     vm.stdin.flush()
@@ -46,7 +49,7 @@ def screen_text(vm, disk):
         info = struct.unpack("<4sHHHHI", (disk.parent / "video.bin").read_bytes())
         if info[0] == b"VBE1":
             vm.vbe = info[1:]
-    qmp(vm, "pmemsave", val=0xa0000 if getattr(vm, "vbe", None) else 0xb8000,
+    qmp(vm, "pmemsave", val=VBE_MIRROR if getattr(vm, "vbe", None) else 0xb8000,
         size=4000, filename="vga.bin")
     chars = (disk.parent / "vga.bin").read_bytes()[::2].decode("cp437")
     return "\n".join(chars[i:i+80].rstrip() for i in range(0, 2000, 80)).rstrip()
@@ -118,7 +121,8 @@ def test_loader(directory):
     # Use a different pattern per sector to catch wraparound or repeated chunks.
     payload = bytearray().join(struct.pack("<I", i)*(SECTOR//4) for i in range(MAX_KERNEL_SECTORS))
     payload[:4] = b"\xfa\xf4\xeb\xfd"  # cli; hlt; jmp back to hlt
-    stages = boot_stages(directory, len(payload), 0)
+    # 2 MiB fits 800x600x32, but not an extra 64 rows for display panning.
+    stages = boot_stages(directory, len(payload), 800)
     disk = directory / "loader.img"
     disk.write_bytes(stages+payload)
 
@@ -135,8 +139,12 @@ def test_loader(directory):
         if (directory / "kernel.ram").read_bytes() != payload:
             raise AssertionError("High kernel image differs from disk")
         print("PASS: full 1 MiB kernel payload at 0x100000")
+        qmp(vm, "pmemsave", val=0x6000, size=8, filename="video.bin")
+        if struct.unpack("<4sHH", (directory / "video.bin").read_bytes()) != (b"VBE1", 800, 600):
+            raise AssertionError("800x600 should not require offscreen video memory")
+        print("PASS: 800x600 VBE with 2 MiB VRAM")
 
-    boot(disk, [verify], shell=False)
+    boot(disk, [verify], hardware=["-nic", "none", "-global", "VGA.vgamem_mb=2"], shell=False)
 
 
 def mouse(vm, width, height):
@@ -166,10 +174,12 @@ def mouse(vm, width, height):
 
 
 def test_desktop(vm, disk, edit=False):
+    indexed = VBE_MIRROR if getattr(vm, "vbe", None) else 0xa0000
+
     def expect(x, y, color):
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline:
-            qmp(vm, "pmemsave", val=0xa0000+y*320+x, size=1, filename="pixels.bin")
+            qmp(vm, "pmemsave", val=indexed+y*320+x, size=1, filename="pixels.bin")
             actual = (disk.parent / "pixels.bin").read_bytes()[0]
             if actual == color:
                 return
@@ -242,6 +252,8 @@ def test_video(vm, disk):
     lines = screen_text(vm, disk).splitlines()
     row = next(i for i,s in enumerate(lines) if s.startswith("UTF-8: "))
     rgb = screen_rgb(vm, disk)
+    if any(rgb[:w*3]):
+        raise AssertionError("Text mirror overlaps the top of the visible framebuffer")
     # Distinct ink in each double-width cell excludes '?' fallback and cursor trails.
     x = (w-640)//2+7*8
     y = (h-400)//2+row*16

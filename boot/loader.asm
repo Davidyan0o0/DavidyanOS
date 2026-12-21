@@ -2,7 +2,7 @@
 org 0x8000
 
 %define KERNEL_BASE 0x100000
-%define BUFFER 0x10000
+%define BUFFER 0x10000          ; 64 KiB segment reused as VBE_MIRROR after loading
 %define MAP 0x5000
 
 dw 0xDADA

@@ -5,6 +5,7 @@
 
 #define VGA_MEMORY 0xB8000
 #define VGA_GRAPHICS_MEMORY 0xA0000
+#define VBE_MIRROR 0x10000
 
 #define VGA_FONT_BYTES 8192
 
@@ -317,11 +318,10 @@ void vga_init()
     vbe = vbe_boot();
     if(vbe)
     {
-        /* QEMU std VGA locks its VGA window to A0000..AFFFF in VBE modes.
-           Prefer B8000 when decoded, otherwise share the offscreen index bank. */
-        volatile unsigned short* probe = (volatile unsigned short*)VGA_MEMORY;
-        *probe = 0x0720;
-        if(*probe!=0x0720) vga_buffer = (unsigned short*)VGA_GRAPHICS_MEMORY;
+        /* VGA apertures can alias visible pixels in a linear mode. Reuse the
+           loader's bounce buffer for either the text cells or the 320x200 frame. */
+        vga_buffer = (unsigned short*)VBE_MIRROR;
+        vga_graphics_buffer = (unsigned char*)VBE_MIRROR;
     }
     vga_clear();
 
