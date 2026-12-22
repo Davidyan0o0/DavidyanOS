@@ -4,6 +4,7 @@
 #include "kernel/task.h"
 #include "kernel/arch/x86/pic.h"
 #include "kernel/arch/x86/idt.h"
+#include "kernel/arch/x86/power.h"
 #include "kernel/arch/x86/timer.h"
 #include "kernel/memory/heap.h"
 #include "kernel/memory/physical.h"
@@ -58,6 +59,9 @@ void kernel_main()
         while(1) asm volatile("hlt");
     }
 
+    /* The BIOS data area and ACPI tables are not mapped after paging_init. */
+    power_init();
+
     device_init();
 
     ramdisk_init();
@@ -111,7 +115,7 @@ void kernel_main()
 
     while(1)
     {
-        net_poll();
+        net_service();
         shell_poll();
         asm volatile("cli" ::: "memory");
         char c = keyboard_read();

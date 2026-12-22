@@ -26,6 +26,22 @@ static U64 end_of(const E820_ENTRY* e)
     return e->base+e->length;
 }
 
+/* Validate firmware table spans before following physical pointers at boot.
+   Legacy BIOS ROM need not have its own E820 record. */
+int pmm_firmware_range(unsigned int address,unsigned int bytes)
+{
+    U64 end = (U64)address+bytes;
+    if(address<PAGE_SIZE || !bytes || end>LIMIT) return 0;
+    if(address>=0xE0000 && end<=0x100000) return 1;
+    for(unsigned int i=0;i<count;i++)
+    {
+        const E820_ENTRY* e = map+i;
+        if((e->attributes&1) && e->type>=1 && e->type<=4 &&
+           e->base<=address && end_of(e)>=end) return 1;
+    }
+    return 0;
+}
+
 static int can_store_maps(unsigned int base)
 {
     unsigned int end = base+2*MAP_BYTES;

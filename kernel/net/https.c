@@ -1,4 +1,5 @@
 #include "kernel/net/https.h"
+#include "kernel/net/config.h"
 #include "kernel/net/tcp.h"
 #include "kernel/arch/x86/rtc.h"
 #include "kernel/memory/paging.h"
@@ -122,7 +123,7 @@ static int configure(TLS* tls,char* host)
     br_ssl_engine_set_suites(engine,suites,sizeof(suites)/sizeof(*suites));
     br_ssl_engine_add_flags(engine,BR_OPT_NO_RENEGOTIATION);
     br_ssl_engine_set_buffer(engine,tls->buffer,sizeof(tls->buffer),1);
-    if(!seed_rng(engine)) return fail("TLS requires working CPU RDRAND");
+    if(!seed_rng(engine)) return fail("TLS needs RDRAND; in QEMU use -cpu qemu32,+rdrand");
     if(!br_ssl_client_reset(&tls->client,host,0)) return fail("TLS initialization failed");
     br_sslio_init(&tls->io,engine,tcp_read,0,tcp_write,0);
     return 1;
@@ -276,7 +277,7 @@ static int read_response(br_sslio_context* io,char* out,unsigned int capacity)
     return status;
 }
 
-static char* transport_error(int code)
+static char* transport_error(int code,char* early_close)
 {
     switch(code)
     {
@@ -290,9 +291,32 @@ static char* transport_error(int code)
                 case HTTP_ERR_CANCELLED: return "HTTPS cancelled";
                 case HTTP_ERR_TIMEOUT: return "HTTPS timed out";
                 case HTTP_ERR_RESET: return "HTTPS connection refused or reset";
-                default: return "HTTPS connection failed or closed early";
+                case HTTP_ERR_EMPTY: return early_close;
+                case HTTP_ERR_NETWORK: return "HTTPS network error; check link and gateway with net";
+                default: return "HTTPS stream unavailable";
             }
         default: return "TLS handshake, certificate or record verification failed";
+    }
+}
+
+/* An empty BearSSL flush drives the handshake before any HTTP bytes are
+   queued. Only this phase is safe to retry, never a possibly billed POST. */
+static int connect_tls(TLS* tls,char* host,IPV4_ADDR target,unsigned short port)
+{
+    for(int attempt=0;;attempt++)
+    {
+        if(configure(tls,host)<0) return -1;
+        int code = BR_ERR_IO;
+        if(tcp_connect(target,port)>0)
+        {
+            if(br_sslio_flush(&tls->io)==0) return 1;
+            code = br_ssl_engine_last_error(&tls->client.eng);
+            tcp_close();
+        }
+        int cause = tcp_last_error();
+        if(attempt || code!=BR_ERR_IO || (cause!=HTTP_ERR_EMPTY && cause!=HTTP_ERR_RESET))
+            return fail(transport_error(code,"Peer closed during TLS handshake"));
+        memset(tls,0,sizeof(*tls));
     }
 }
 
@@ -311,18 +335,25 @@ int https_request(char* host,unsigned short port,char* path,char* token,char* bo
            strcmp(path,"/v1/chat/completions")) return fail("Invalid authorization target");
         for(char* p=token;*p;p++) if(*p<'!' || *p>'~') return fail("Invalid key");
     }
-    if(!net_get_device()->link_up) return fail("Network unavailable; check net");
+    NET_DEVICE* dev = net_get_device();
+    if(!dev->hardware) return fail("Network unavailable: no supported NIC; run net");
+    if(!dev->enabled) return fail("Network disabled; run link up");
+    if(!dev->link_up) return fail("No Ethernet link; check cable or VM adapter");
+    if(!ip_bits(dev->ip) && !net_dhcp_refresh()) return fail("No IPv4 address; check dhcp and net");
     if(!net_dns_resolve(host,&target)) return fail("DNS failed; check dhcp and net");
+    if(!same_subnet(target,dev->ip,dev->netmask) && !ip_bits(dev->gateway))
+        return fail("No gateway; check dhcp and net");
     unsigned int pages = (sizeof(TLS)+PAGE_SIZE-1)/PAGE_SIZE;
     TLS* tls = vm_alloc(pages);
     if(!tls) return fail("Not enough memory for TLS");
-    int status = configure(tls,host);
+    int status = connect_tls(tls,host,target,port);
     if(status>0)
     {
-        if(tcp_connect(target,port)<0) status = fail(transport_error(BR_ERR_IO));
-        else if(write_request(&tls->io,host,port,path,token,body)<0) status = -1;
-        else status = read_response(&tls->io,response,capacity);
-        if(status<0 && !error) error = transport_error(br_ssl_engine_last_error(&tls->client.eng));
+        int sent = write_request(&tls->io,host,port,path,token,body)==0;
+        status = sent ? read_response(&tls->io,response,capacity) : -1;
+        if(status<0 && !error)
+            error = transport_error(br_ssl_engine_last_error(&tls->client.eng),
+                sent ? "Peer closed before complete HTTPS response" : "Peer closed while sending HTTPS request");
         tcp_close();
     }
     if(status<0) *response = 0;

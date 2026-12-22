@@ -6,7 +6,8 @@
 
 #define PCI_CONFIG_ADDRESS 0xCF8
 #define PCI_CONFIG_DATA 0xCFC
-#define PCI_MAX_DEVICES 32
+/* PCIe bridges can occupy the first 32 entries before the NIC's bus. */
+#define PCI_MAX_DEVICES 128
 
 static PCI_DEVICE devices[PCI_MAX_DEVICES];
 static unsigned int device_count = 0;

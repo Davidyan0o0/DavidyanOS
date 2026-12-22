@@ -4,7 +4,8 @@
 #include "kernel/memory/physical.h"
 
 int paging_init(void);
-void* vm_map_framebuffer(unsigned int physical,unsigned int bytes);
+/* Permanent, uncached device mappings during boot, before STI. */
+void* vm_map_mmio(unsigned int physical,unsigned int bytes);
 void* vm_alloc(unsigned int pages);
 void vm_free(void* base,unsigned int pages);
 unsigned int vm_physical(void* pointer);

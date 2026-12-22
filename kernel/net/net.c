@@ -5,7 +5,6 @@
 #include "kernel/arch/x86/timer.h"
 #include "kernel/console.h"
 #include "kernel/lib/string.h"
-#include "drivers/net/ne2k.h"
 
 #define ARP_SLOTS 8
 #define SOCKET_SLOTS 8
@@ -22,6 +21,7 @@ typedef struct
 } UDP_DATAGRAM;
 
 static NET_DEVICE device;
+static int dhcp_pending;
 static ARP_ENTRY arp_table[ARP_SLOTS];
 static NET_SOCKET sockets[SOCKET_SLOTS];
 static unsigned short ip_id;
@@ -61,11 +61,6 @@ static int same_mac(unsigned char* a,unsigned char* b)
     return 1;
 }
 
-static int valid_mac(unsigned char* mac)
-{
-    return !(mac[0]&1) && (mac[0]|mac[1]|mac[2]|mac[3]|mac[4]|mac[5]);
-}
-
 static int on_link(IPV4_ADDR ip)
 {
     return same_subnet(ip,device.ip,device.netmask);
@@ -101,23 +96,33 @@ void net_init()
 
     memset(&device,0,sizeof(NET_DEVICE));
     memcpy(device.name,"net0",5);
-    /* Boot precedes STI. Only explicit refreshes run the DHCP client. */
-    net_set_ip((IPV4_ADDR){10,0,2,15});
-    device.netmask = (IPV4_ADDR){255,255,255,0};
-    device.gateway = (IPV4_ADDR){10,0,2,2};
-    device.dns = (IPV4_ADDR){10,0,2,3};
     memset(&echo,0,sizeof(echo));
     memset(sockets,0,sizeof(sockets));
     for(i=0;i<UDP_QUEUE_SIZE;i++)
     {
         queue[i] = &datagrams[i];
     }
-    ne2k_init();
-    device.hardware = ne2k_present();
-    device.link_up = device.hardware;
-    if(device.hardware)
+    device.hardware = nic_init(device.mac);
+    net_set_link(1);
+    dhcp_pending = device.hardware!=0;
+    if(device.hardware==&ne2k_driver)
     {
-        memcpy(device.mac,ne2k_mac(),6);
+        /* Keep the original QEMU user-network defaults only on ISA. */
+        net_set_ip((IPV4_ADDR){10,0,2,15});
+        device.netmask = (IPV4_ADDR){255,255,255,0};
+        device.gateway = (IPV4_ADDR){10,0,2,2};
+        device.dns = (IPV4_ADDR){10,0,2,3};
+    }
+}
+
+void net_service(void)
+{
+    /* Boot precedes STI. DHCP needs the PIT and calls net_poll itself. */
+    net_poll();
+    if(dhcp_pending && device.link_up)
+    {
+        dhcp_pending = 0;
+        net_dhcp_refresh();
     }
 }
 
@@ -238,23 +243,32 @@ unsigned int net_socket_count()
     return count;
 }
 
+static void update_link(void)
+{
+    int up = device.enabled && (!device.hardware->carrier || device.hardware->carrier());
+    if(device.link_up && !up)
+    {
+        memset(arp_table,0,sizeof(arp_table));
+        queued = 0;
+    }
+    device.link_up = up;
+}
+
 NET_DEVICE* net_get_device()
 {
+    update_link();
     return &device;
 }
 
 void net_set_link(unsigned int up)
 {
-    device.link_up = up && device.hardware;
-    if(!device.link_up)
-    {
-        memset(arp_table,0,sizeof(arp_table));
-        queued = 0;
-    }
+    device.enabled = up && device.hardware;
+    update_link();
 }
 
 void net_set_ip(IPV4_ADDR ip)
 {
+    dhcp_pending = 0;
     device.ip = ip;
     memset(arp_table,0,sizeof(arp_table));
     queued = 0;
@@ -435,7 +449,7 @@ static void ethernet_header(unsigned char* frame,unsigned char* dest,unsigned sh
 
 static int transmit(unsigned char* frame,unsigned int length)
 {
-    if(!device.link_up || !ne2k_send(frame,length))
+    if(!device.link_up || !device.hardware->send(frame,length))
     {
         device.dropped_packets++;
         return 0;
@@ -446,7 +460,7 @@ static int transmit(unsigned char* frame,unsigned int length)
 
 int net_send_raw_demo(char* payload)
 {
-    unsigned char frame[NE2K_PACKET_MAX];
+    unsigned char frame[ETH_FRAME_MAX];
     unsigned int length = strlen(payload);
     if(!length || length>sizeof(frame)-14) return 0;
     ethernet_header(frame,broadcast,0x88B5);
@@ -549,7 +563,7 @@ static void ipv4_header(unsigned char* frame,unsigned char* mac,IPV4_ADDR source
 
 int net_ipv4_send(IPV4_ADDR target,unsigned char protocol,unsigned char* data,unsigned int length)
 {
-    unsigned char frame[NE2K_PACKET_MAX];
+    unsigned char frame[ETH_FRAME_MAX];
     unsigned char* mac;
     if(!data || !length || length>sizeof(frame)-34) return 0;
     mac = resolve(target);
@@ -605,7 +619,7 @@ int net_ping(IPV4_ADDR target)
 
 static int receive_icmp(unsigned char* frame,unsigned char* icmp,unsigned int length)
 {
-    unsigned char reply[NE2K_PACKET_MAX];
+    unsigned char reply[ETH_FRAME_MAX];
     IPV4_ADDR source = read_ip(frame+26);
     if(length<8 || icmp[1]!=0 || checksum(icmp,length,0)!=0) return 0;
 
@@ -635,7 +649,7 @@ static int receive_icmp(unsigned char* frame,unsigned char* icmp,unsigned int le
 static int send_udp(IPV4_ADDR target,unsigned short port,unsigned short local,
                     unsigned char* payload,unsigned int length)
 {
-    unsigned char frame[NE2K_PACKET_MAX];
+    unsigned char frame[ETH_FRAME_MAX];
     unsigned char* udp = frame+34;
     unsigned char* mac;
     IPV4_ADDR source = device.ip;
@@ -671,6 +685,9 @@ int net_udp_exchange(IPV4_ADDR server,unsigned short port,unsigned short local,
 {
     static unsigned int next_port;
     unsigned int attempt,started;
+    /* Some adapters delay RX for a second after enabling the MAC. DHCP
+       must outlast that interval; keep the shorter DNS timeout. */
+    unsigned int timeout = local==DHCP_CLIENT_PORT ? 2*TIMER_FREQUENCY : TIMER_FREQUENCY/2;
     if(!device.link_up || client.local || bound_socket(local)) return 0;
     if(!local)
     {
@@ -693,7 +710,7 @@ int net_udp_exchange(IPV4_ADDR server,unsigned short port,unsigned short local,
             net_poll();
             if(client.result) break;
             asm volatile("hlt" ::: "memory");
-        } while(timer_get_ticks()-started<TIMER_FREQUENCY/2);
+        } while(timer_get_ticks()-started<timeout && device.link_up);
         client.local = 0;
         client.state = 0;
         if(client.result) return client.result>0;
@@ -779,10 +796,11 @@ static int receive_frame(unsigned char* frame,unsigned int length)
 
 void net_poll(void)
 {
-    unsigned char frame[NE2K_PACKET_MAX];
+    unsigned char frame[ETH_FRAME_MAX];
     unsigned int i,length,now;
     int result;
     if(!device.hardware) return;
+    update_link();
     now = timer_get_ticks();
     for(i=0;i<ARP_SLOTS;i++)
     {
@@ -796,8 +814,9 @@ void net_poll(void)
     for(i=0;i<8;i++)
     {
         length = sizeof(frame);
-        result = ne2k_poll(frame,&length);
+        result = device.hardware->poll(frame,&length);
         if(!result) break;
+        if(result>0) device.hw_rx_packets++;
         if(result<0 || !device.link_up || !receive_frame(frame,length))
         {
             device.dropped_packets++;

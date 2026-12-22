@@ -1,5 +1,6 @@
 #include "workspace_ui.h"
 
+#include "kernel/ai.h"
 #include "kernel/lib/string.h"
 #include "kernel/memory/paging.h"
 #include "kernel/shell.h"
@@ -324,7 +325,7 @@ void terminal_draw(void)
     ui_box(24,350,650,1,SLATE);
     if(shell_key_length()>=0)
     {
-        ui_text(30,362,"NVIDIA API key  /  hidden",GOLD);
+        ui_text(30,362,AI_NAME " key (hidden)",GOLD);
         ui_number(282,362,shell_key_length(),WHITE);
         ui_text(292,362,"characters",FOG);
         ui_button(352,400,166,34,"Esc  Cancel",WHITE,27);
@@ -341,8 +342,8 @@ void terminal_draw(void)
     ui_box(46+(n-skip)*8,362,7,16,n==127 ? CORAL : GOLD);
     ui_button(16,400,104,34,"Page up",MIST,term.top ? OLDER : 0);
     ui_button(128,400,104,34,"Page down",MIST,term.top<term.bottom ? NEWER : 0);
-    ui_button(240,400,104,34,"Clear",MIST,CLEAR_LOG);
-    ui_button(352,400,104,34,"Tab Recall",WHITE,term.last[0] ? '\t' : 0);
-    ui_button(464,400,100,34,"AI Agent",GOLD,n ? 0 : ASK_AI);
+    ui_button(240,400,80,34,"Clear",MIST,CLEAR_LOG);
+    ui_button(328,400,104,34,"Tab Recall",WHITE,term.last[0] ? '\t' : 0);
+    ui_button(440,400,124,34,AI_NAME,GOLD,n ? 0 : ASK_AI);
     ui_button(572,400,112,34,"Enter  Run",ui_accent,'\n');
 }

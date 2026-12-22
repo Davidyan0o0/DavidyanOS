@@ -157,20 +157,31 @@ void vm_free(void* base,unsigned int pages)
 
 unsigned int vm_used_pages(void) { return mapped; }
 
-/* One permanent supervisor-only, uncached MMIO window, outside vm_alloc. */
-#define LFB_BASE 0xE0000000U
-static unsigned int lfb_table[1024] __attribute__((aligned(PAGE_SIZE)));
+/* The framebuffer uses at most 3 MiB. PCI registers share the remaining
+   supervisor-only, uncached space outside vm_alloc. */
+#define MMIO_BASE 0xE0000000U
+static unsigned int mmio_table[1024] __attribute__((aligned(PAGE_SIZE)));
 
-void* vm_map_framebuffer(unsigned int physical,unsigned int bytes)
+void* vm_map_mmio(unsigned int physical,unsigned int bytes)
 {
+    static unsigned int used;
     unsigned int offset = physical%PAGE_SIZE;
     if(physical<BOOTSTRAP_LIMIT || !bytes || bytes>1024*PAGE_SIZE-offset ||
-       bytes-1>~physical || directory[LFB_BASE>>22]) return 0;
-    for(unsigned int i=0;i*PAGE_SIZE<bytes+offset;i++)
-        lfb_table[i] = ((physical&FRAME)+i*PAGE_SIZE)|PRESENT|WRITE|0x18;
-    directory[LFB_BASE>>22] = (unsigned int)lfb_table|PRESENT|WRITE;
-    invalidate(LFB_BASE);
-    return (void*)(LFB_BASE+offset);
+       bytes-1>~physical) return 0;
+    unsigned int pages = (offset+bytes+PAGE_SIZE-1)/PAGE_SIZE;
+    if(pages>1024-used) return 0;
+    if(!used)
+    {
+        if(directory[MMIO_BASE>>22]) return 0;
+        directory[MMIO_BASE>>22] = (unsigned int)mmio_table|PRESENT|WRITE;
+    }
+    unsigned int base = MMIO_BASE+used*PAGE_SIZE;
+    for(unsigned int i=0;i<pages;i++)
+    {
+        mmio_table[used++] = ((physical&FRAME)+i*PAGE_SIZE)|PRESENT|WRITE|0x18;
+        invalidate(base+i*PAGE_SIZE);
+    }
+    return (void*)(base+offset);
 }
 
 /* Called with IRQs masked. Only the master directory changes kernel mappings.

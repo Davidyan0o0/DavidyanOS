@@ -25,7 +25,6 @@
 #include "kernel/graphics/workspace.h"
 #include "drivers/storage/ata.h"
 #include "kernel/fs/diskfs.h"
-#include "drivers/net/ne2k.h"
 #include "drivers/bus/pci.h"
 #include "drivers/usb/usb_storage.h"
 
@@ -36,7 +35,7 @@
 
 static char input_buffer[SHELL_INPUT_MAX];
 static int input_length = 0;
-_Static_assert(sizeof(NVIDIA_API_KEY)>7 && sizeof(NVIDIA_API_KEY)<=128,"Invalid NVIDIA API key length");
+_Static_assert(sizeof(NVIDIA_API_KEY)>7 && sizeof(NVIDIA_API_KEY)<=128,"Invalid " AI_NAME " API key length");
 static char api_key[128] = NVIDIA_API_KEY;
 static char key_buffer[128];
 static int key_length = -1;
@@ -235,7 +234,7 @@ static void shell_print_help()
 
     println("Commands:");
     println("  help, clear, info, uptime, ticks, video, cn");
-    println("  ai key/status/reset/forget, ai [cn] <question> (NVIDIA HTTPS)");
+    println("  ai key/status/reset/forget, ai [cn] <question> (" AI_NAME " HTTPS)");
     println("  time, date, mem, e820, vmtest, alloc <bytes>, valloc <pages>, vfree <id>");
     println("  ps, spawn, kill <id>, tasktest");
     println("  run <name|path.elf> [args], run mem/ipc, run read/write <path>, usertest");
@@ -251,7 +250,7 @@ static void shell_print_help()
     println("  dhcp, dns <name> [server [port]], http/https <host> [port] [/path]");
     println("  link <up|down>, ping <ip>, send <ip> <text>");
     println("  sockets, listen/recv/close <port> (UDP, outgoing source port 40000)");
-    println("  netsend <text> sends a real NE2000 ethernet frame");
+    println("  netsend <text> sends a real Ethernet frame");
     println("  arpreq <ip>, udp <ip> <port> <text>");
     println("  echo <text>, reboot, shutdown, halt");
 
@@ -712,7 +711,7 @@ static void shell_print_net()
     print(" link=");
     println(dev->link_up ? "up" : "down");
     print("hardware=");
-    println(dev->hardware ? "ne2k" : "none");
+    println(dev->hardware ? dev->hardware->name : "none");
     if(dev->hardware)
     {
         unsigned int i;
@@ -723,9 +722,26 @@ static void shell_print_net()
             {
                 print(":");
             }
-            print_hex(dev->mac[i]);
+            char* hex = "0123456789abcdef";
+            console_putchar(hex[dev->mac[i]>>4]);
+            console_putchar(hex[dev->mac[i]&15]);
         }
         println("");
+        if(!dev->enabled) println("Disabled; run link up");
+        else if(!dev->link_up) println("No carrier; check cable or VM adapter");
+        else if(!dev->ip.a) println("No IPv4 address; run dhcp");
+    }
+    else
+    {
+        for(unsigned int i=0;i<pci_device_count();i++)
+        {
+            PCI_DEVICE* pci = pci_get_device(i);
+            if(pci->class_code!=PCI_CLASS_NETWORK) continue;
+            print("PCI network vendor="); print_hex(pci->vendor_id);
+            print(" device="); print_hex(pci->device_id); println("");
+        }
+        println("No supported NIC initialized. In VMware select E1000 or E1000E.");
+        return;
     }
     print("ip=");
     net_print_ip(dev->ip);
@@ -738,12 +754,10 @@ static void shell_print_net()
     println("");
     print("tx=");
     print_uint(dev->tx_packets);
-    print(" hwtx=");
-    print_uint(ne2k_tx_count());
     print(" rx=");
     print_uint(dev->rx_packets);
     print(" hwrx=");
-    print_uint(ne2k_rx_count());
+    print_uint(dev->hw_rx_packets);
     print(" drop=");
     print_uint(dev->dropped_packets);
     println("");
@@ -935,7 +949,7 @@ char* shell_key_input(char c)
         if(c=='\n')
         {
             if(key_length<=6 || key_length>=(int)sizeof(key_buffer) || strncmp(key_buffer,"nvapi-",6))
-                result = "Invalid NVIDIA key. Previous key unchanged.";
+                result = "Invalid " AI_NAME " key. Previous key unchanged.";
             else
             {
                 ai_reset();
@@ -958,20 +972,20 @@ static void shell_ai(char* text)
     while(*text==' ') text++;
     if(!*text || !strcmp(text,"help") || !strncmp(text,"key ",4))
     {
-        println("NVIDIA AI Agent | " AI_MODEL);
+        println(AI_NAME " | " AI_MODEL_NAME);
         println("ai key    Temporarily replace the embedded key using hidden input.");
         println("ai status | ai reset (chat) | ai forget (chat and key)");
         println("ai how much memory is free  |  ai cn explain disk space");
-        println("Questions, recent chat and requested read-only diagnostics go to NVIDIA.");
+        println("Questions, recent chat and read-only diagnostics go to an external AI service.");
     }
     else if(!strcmp(text,"key"))
     {
         key_length = 0;
-        println("NVIDIA API key (hidden, Enter to confirm or Esc to cancel):");
+        println(AI_NAME " API key (hidden, Enter to confirm or Esc to cancel):");
     }
     else if(!strcmp(text,"status"))
     {
-        println("NVIDIA | " AI_MODEL " | TLS 1.2");
+        println(AI_NAME " | " AI_MODEL_NAME " | TLS 1.2");
         println(api_key[0] ? "Key configured (not verified)." : "No key. Use ai key.");
         println("Reboot restores the embedded key.");
     }
@@ -985,7 +999,7 @@ static void shell_ai(char* text)
     else if(!video_width() && !strncmp(text,"cn ",3)) println("Chinese text requires VBE. Omit cn for English.");
     else
     {
-        println("[AI] NVIDIA via HTTPS (Esc cancels TCP)...");
+        println("[AI] " AI_NAME " via HTTPS (Esc cancels TCP)...");
         ai_ask(text,api_key);
     }
 }
@@ -1950,7 +1964,9 @@ static void shell_execute(char* command)
     {
 
         net_set_link(1);
-        println(net_get_device()->link_up ? "net0 link up" : "No NE2000 adapter");
+        NET_DEVICE* dev = net_get_device();
+        if(!dev->hardware) println("No supported NIC; run net");
+        else println(dev->link_up ? "net0 link up" : "net0 enabled; no carrier");
         return;
 
     }

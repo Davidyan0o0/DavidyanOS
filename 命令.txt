@@ -3,7 +3,7 @@
                        所有构建均内置 kernel/ai_key.local.h 中的 NVIDIA_API_KEY 字符串，无需开机输入
                        首次构建联网下载并校验 BearSSL 0.6 和 Mozilla CA 包，缓存于输出目录的 tls 下
 .\build.bat --video 800  构建 800x600 真彩版本；--video 0 强制使用 VGA
-.\run.bat               用 QEMU 启动 out/os.img
+.\run.bat               用 QEMU 启动 out/os.img；自定义启动参数请加 -cpu qemu32,+rdrand -rtc base=utc
 py -3 scripts/test_os.py 在镜像临时副本上运行回归测试
                        构建时迁移旧版 DiskFS。首次升级前建议备份镜像，遇到数据冲突时不要格式化
 
@@ -80,8 +80,11 @@ desktop legacy        进入 320x200 桌面。左键拖动标题栏、点击 X �
                       仅支持 ASCII 文本。编辑中 Esc 取消，若有改动按 Y 丢弃、N 或 Esc 保留草稿
                       非编辑状态 Esc 返回命令行；桌面内浏览目录不会改变 Shell 当前路径
 
-网络（默认 QEMU NE2000 ISA，10.0.2.15/24）
-net                   查看网卡和实际收发计数
+网络（默认 QEMU NE2000 ISA，10.0.2.15/24；PCI 有线网卡首次连通时自动 DHCP）
+VMware                关机后选 E1000 或 E1000E，勾选启动时连接，建议 NAT 并开启 DHCP
+                      也可在关机后设置 .vmx 的 ethernet0.virtualDev = "e1000"；不支持 VMXNET3
+网卡范围              NE2000 ISA (0x300)、Intel 8086:100E/100F/10D3、Realtek 10EC:8168 (H，XID 541，实验性)
+net                   查看网卡、链路、IPv4、网关、DNS 和实际收发计数；hardware=none 时查看 PCI ID
 ping 10.0.2.2         测试虚拟网关的 ICMP 回应
 arp                   查看 ARP 地址缓存
 listen 40000          绑定 UDP 接收端口
@@ -98,14 +101,14 @@ http <host> [port] [/path]   明文 HTTP/1.0 GET，默认端口 80、路径 /
 https <域名> [端口] [/路径]  TLS 1.2 + HTTP/1.1 GET，默认 443，校验证书链、域名和有效期
                       只收文本，正文小于 64 KiB，不跟随重定向。TCP 等待时按 Esc 取消
 
-AI Agent（文字 Shell 或高清桌面的 5 号终端）
-实机条件              传统 BIOS/CSM，NE2000 ISA（I/O 0x300），CPU 支持 RDRAND，RTC 设置为 UTC
-                      在 Shell 先执行 net、dhcp、https integrate.api.nvidia.com /v1/models
-                      如果 net 显示 hardware=none，需对应的实机网卡驱动；不通过宿主机转发
-ai                    查看帮助。问题、最近最多 4 轮问答和所需的只读诊断会发送给 NVIDIA
+DavidyanAgent（文字 Shell 或高清桌面的 5 号终端）
+实机条件              传统 BIOS/CSM，以上受支持的有线网卡，CPU 支持 RDRAND，RTC 设置为 UTC
+                      先执行 net；若 link=down 检查网线或虚拟机连接，若 IP 为空执行 dhcp
+                      用 https integrate.api.nvidia.com /v1/chat/completions 测试；GET 返回 405 也表示 TLS 已连通
+ai                    查看帮助。问题、最近最多 4 轮问答和所需的只读诊断会发送给外部 AI 服务
 ai status             显示默认模型和密钥配置状态，不显示密钥，也不消耗请求额度
 ai key                可选：隐藏输入临时替换本次开机使用的密钥，回车确认，Esc 取消
 ai how much RAM is free   询问当前内存使用量。模型可查询系统状态，不能读取文件或执行任意命令
 ai cn explain disk space  在 VBE 下用中文回答。每次提问最多查 4 次诊断，最多发 5 次请求
-ai reset              忘记会话上下文，不清除终端滚动记录；API 配额和限流由 NVIDIA 决定
+ai reset              忘记会话上下文，不清除终端滚动记录；API 配额和限流由服务商决定
 ai forget             同时清除内存中的密钥；不会擦除镜像中的默认密钥，重启后恢复

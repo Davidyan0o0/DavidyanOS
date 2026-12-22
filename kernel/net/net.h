@@ -1,6 +1,8 @@
 #ifndef NET_H
 #define NET_H
 
+#include "drivers/net/nic.h"
+
 #define NET_UDP_MAX 1472
 
 typedef struct
@@ -15,12 +17,14 @@ typedef struct
 {
     char name[12];
     unsigned int link_up;
-    unsigned int hardware;
+    unsigned int enabled;
+    const NIC* hardware;
     unsigned char mac[6];
     IPV4_ADDR ip;
     IPV4_ADDR gateway;
     IPV4_ADDR dns;
     unsigned int tx_packets;
+    unsigned int hw_rx_packets;
     unsigned int rx_packets;
     unsigned int dropped_packets;
     IPV4_ADDR netmask;
@@ -44,6 +48,8 @@ typedef struct
 } NET_SOCKET;
 
 void net_init();
+/* Main loop only. May start DHCP after carrier is detected. */
+void net_service(void);
 /* Single caller, outside IRQ handlers. Blocking clients and sends poll
    with a bounded timeout and require timer interrupts enabled. */
 void net_poll(void);

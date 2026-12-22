@@ -1,5 +1,6 @@
 #include "kernel/system.h"
 
+#include "kernel/ai.h"
 #include "kernel/console.h"
 #include "kernel/fs/diskfs.h"
 #include "drivers/video/video.h"
@@ -29,8 +30,8 @@ void system_print_info()
         println("x32, UTF-8, desktop and applications");
     }
     else println("Video: VGA text, PPM and legacy desktop");
-    println("Network: NE2000, ARP, IPv4, ICMP, UDP, DHCP, DNS A, TCP, HTTP/HTTPS");
-    println("Shell: help, devs, dfs, mem, ps, run, desktop, net, ai (NVIDIA)");
+    println("Network: NE2000, E1000, RTL8168H, IPv4, ICMP, DHCP, DNS, TCP/UDP, HTTP/HTTPS");
+    println("Shell: help, devs, dfs, mem, ps, run, desktop, net, ai (" AI_NAME ")");
     println("Author: Davidyan");
     println("");
 }

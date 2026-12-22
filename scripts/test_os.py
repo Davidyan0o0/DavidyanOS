@@ -114,6 +114,19 @@ def boot(disk, checks, hardware=None, shell=True):
         return getattr(vm, "edited", False)
 
 
+def test_shutdown(vm, disk):
+    type_command(vm, "shutdown")
+    try:
+        vm.wait(timeout=7)
+    except subprocess.TimeoutExpired:
+        raise AssertionError(f"Guest did not power off:\n{screen_text(vm, disk)}") from None
+    # With -no-reboot a triple fault would also exit QEMU with status zero.
+    events = [json.loads(line) for line in vm.stdout]
+    if not any(e.get("event") == "SHUTDOWN" and e["data"]["reason"] == "guest-shutdown" for e in events):
+        raise AssertionError(f"Expected ACPI power-off, got {events}")
+    print("PASS: ACPI shutdown", flush=True)
+
+
 FS_START, FS_END = FS_LBA*SECTOR, FS_LIMIT*SECTOR
 
 
@@ -337,6 +350,8 @@ def test_workspace(vm, disk):
     key(vm,"5")
     x,y = 186+dx,160+dy
     expect(x+8,y+8,0x394caa)
+    move(x+400,y+350)  # The previous click leaves the cursor over the button label.
+    text(x+450,y+409,"DavidyanAgent",0x14172d)
     type_command(vm,"run upper desktop")
     text(x+30,y+114,"DESKTOP",0xf3f3ed)
     type_command(vm,"spawn")
@@ -388,6 +403,44 @@ def test_http(vm, disk):
                       f"HTTP bytes buffered: {len(body)+len(header)} (preview truncated)")
 
 
+def test_agent_ui(vm, disk):
+    # This boot has no NIC. Exercise the actual request UI without sending a key.
+    for command, expected in (("ai", "DavidyanAgent |"), ("ai status", "DavidyanAgent |"),
+                              ("ai hello", "[AI] DavidyanAgent via HTTPS"), ("ai key", "DavidyanAgent API key")):
+        type_command(vm, command)
+        if command == "ai key":
+            type_command(vm, "bad")
+        output = expect_output(vm, disk, command, expected)
+        if re.search("n[uv]idia", output, re.I):
+            raise AssertionError("Provider name visible in the agent UI")
+
+
+def test_tls(vm, disk, replies=("alert",)):
+    # No external service or API key. Only a seeded TLS client can reach ClientHello.
+    with socket.socket() as server:
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        server.settimeout(5)
+        command = f"https gateway.local {server.getsockname()[1]}"
+        type_command(vm, command)
+        for reply in replies:
+            conn, _ = server.accept()
+            with conn:
+                conn.settimeout(3)
+                with conn.makefile("rb") as stream:
+                    kind, version, size = struct.unpack("!BHH", stream.read(5))
+                    hello = stream.read(size)
+                    if kind != 22 or not 0x0301 <= version <= 0x0303 or hello[:1] != b"\x01" or b"gateway.local" not in hello:
+                        raise AssertionError("Expected a TLS ClientHello with SNI")
+                    if reply == "close":
+                        conn.shutdown(socket.SHUT_WR)
+                    else:
+                        conn.sendall(b"\x15\x03\x03\x00\x02\x02\x28")  # fatal handshake_failure
+        expected = ("Peer closed during TLS handshake" if replies[-1] == "close" else
+                    "TLS handshake, certificate or record verification failed")
+        expect_output(vm, disk, command, expected)
+
+
 def test_network(disk):
     # QEMU user networking routes its gateway address to host loopback.
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as host:
@@ -422,11 +475,34 @@ def test_network(disk):
                     (f"udp 10.0.2.2 {port} guest", "udp packet sent"), reply,
                     ("recv 40000", "UDP 11 bytes: host reply!"), ("close 40000", "Socket closed"),
                     ("recv 40000", "UDP port not bound"), ("dns localhost", "Local alias: 127.0.0.1"),
-                    dns, test_http, check_memory,
+                    dns, test_http, test_tls,
+                    lambda vm, disk: test_tls(vm, disk, ("close", "alert")),
+                    lambda vm, disk: test_tls(vm, disk, ("close", "close")), check_memory,
                     ("link down", "net0 link down"), ("dhcp", "DHCP failed; settings unchanged"),
                     ("net", "ip=10.0.2.26"), ("ping 10.0.2.2", "network unavailable")],
-             hardware=["-m", "32M", "-netdev", "user,id=net0,dhcpstart=10.0.2.26", "-device",
+             hardware=["-m", "32M", "-cpu", "qemu32,+rdrand", "-netdev", "user,id=net0,dhcpstart=10.0.2.26", "-device",
                        "ne2k_isa,netdev=net0,mac=52:54:00:12:34:56"])
+    boot(disk, [("https gateway.local", "TLS needs RDRAND")],
+         hardware=["-cpu", "qemu32,-rdrand", "-netdev", "user,id=net0", "-device", "ne2k_isa,netdev=net0"])
+
+    # No explicit dhcp command: PCI NICs must acquire the non-QEMU-default
+    # address, router and resolver before reaching the loopback TLS listener.
+    def check_lease(vm, disk):
+        type_command(vm, "net")
+        expect_output(vm, disk, "net", "hardware=e1000", "ip=192.168.75.19",
+                      "gateway=192.168.75.2 dns=192.168.75.3")
+
+    for model in ("e1000", "e1000-82545em", "e1000e"):
+        boot(disk, [check_memory, check_lease,
+                    ("ping 192.168.75.2", "icmp echo reply"), test_tls,
+                    ("link down", "net0 link down"), ("https gateway.local", "Network disabled"),
+                    ("link up", "net0 link up"),
+                    lambda vm, disk: qmp(vm, "set_link", name="lan", up=False),
+                    ("net", "No carrier"), ("https gateway.local", "No Ethernet link"), check_memory],
+             hardware=["-cpu", "qemu32,+rdrand", "-netdev", "user,id=net0,net=192.168.75.0/24,dhcpstart=192.168.75.19",
+                       "-device", f"{model},netdev=net0,id=lan"])
+    boot(disk, [("net", "PCI network vendor="), ("https gateway.local", "no supported NIC")],
+         hardware=["-nic", "user,model=vmxnet3,restrict=on"])
 
 
 def file_bytes(image, name):
@@ -528,7 +604,7 @@ def main():
             ("net", "hardware=none"), ("ping 10.0.2.2", "network unavailable"),
             ("https 127.0.0.1", "requires a DNS hostname"),
             ("https example.com", "Network unavailable"),
-            ("ai status", "Key configured"), ("ai forget", "cleared for this boot"),
+            test_agent_ui, ("ai status", "Key configured"), ("ai forget", "cleared for this boot"),
             ("ai status", "No key. Use ai key."),
             ("ai hello", "Run ai key first"), ("ai reset", "Conversation cleared"), check_memory,
             ("fsinfo", "inline bytes used: 184 free: 3896"),
@@ -544,7 +620,10 @@ def main():
             ("mem", "used: 0 free: 65536"),
             ("alloc 65536", "Allocated 65536"),
             ("alloc 1", "Allocation failed"),
+            test_shutdown,
         ])
+        boot(disk, [("shutdown", "Shutdown failed:"), ("echo alive", "alive")],
+             hardware=["-machine", "pc,acpi=off", "-nic", "none"])
         test_network(disk)
         if source.read_bytes() != disk.read_bytes():
             raise AssertionError("Startup or RAM-only commands modified the boot disk")

@@ -1,4 +1,5 @@
 #include "drivers/net/ne2k.h"
+#include "drivers/net/nic.h"
 
 #include "kernel/arch/x86/io.h"
 #include "kernel/lib/string.h"
@@ -41,8 +42,6 @@
 #define RX_PAGES (NE2K_PAGE_RX_STOP-NE2K_PAGE_RX_START)
 
 static unsigned int present = 0;
-static unsigned int tx_packets = 0;
-static unsigned int rx_packets = 0;
 static unsigned int last_status = 0;
 static unsigned char mac_addr[6];
 
@@ -126,13 +125,11 @@ void ne2k_init()
 {
     unsigned char prom[32];
     unsigned int i;
-    unsigned int nonzero = 0;
 
     present = 0;
-    tx_packets = 0;
-    rx_packets = 0;
     memset(mac_addr,0,sizeof(mac_addr));
 
+    if(inb(NE2K_BASE+NE2K_CMD)==0xFF) return;
     outb(NE2K_BASE+NE2K_RESET,inb(NE2K_BASE+NE2K_RESET));
     outb(NE2K_BASE+NE2K_CMD,0x21);
     if(!wait_status(ISR_RESET))
@@ -150,9 +147,8 @@ void ne2k_init()
     for(i=0;i<6;i++)
     {
         mac_addr[i] = prom[i*2];
-        nonzero |= mac_addr[i];
     }
-    if(!nonzero || (mac_addr[0]&1))
+    if(!valid_mac(mac_addr))
     {
         return;
     }
@@ -171,16 +167,6 @@ unsigned char* ne2k_mac()
     return mac_addr;
 }
 
-unsigned int ne2k_tx_count()
-{
-    return tx_packets;
-}
-
-unsigned int ne2k_rx_count()
-{
-    return rx_packets;
-}
-
 unsigned int ne2k_last_status()
 {
     return last_status;
@@ -191,7 +177,7 @@ int ne2k_send(unsigned char* data,unsigned int length)
     unsigned int bytes = length<60 ? 60 : length;
     unsigned int i;
 
-    if(!present || !data || length<14 || length>NE2K_PACKET_MAX)
+    if(!present || !data || length<14 || length>ETH_FRAME_MAX)
     {
         return 0;
     }
@@ -222,7 +208,6 @@ int ne2k_send(unsigned char* data,unsigned int length)
         restart_ring();
         return 0;
     }
-    tx_packets++;
     return 1;
 }
 
@@ -271,7 +256,7 @@ int ne2k_poll(unsigned char* buffer,unsigned int* length)
 
     /* The little-endian count includes four FCS bytes, not the ring header. */
     count = header[2] + ((unsigned int)header[3]<<8);
-    if(count<64 || count>NE2K_PACKET_MAX+4)
+    if(count<64 || count>ETH_FRAME_MAX+4)
     {
         goto reset;
     }
@@ -310,7 +295,6 @@ int ne2k_poll(unsigned char* buffer,unsigned int* length)
             goto reset;
         }
         *length = count;
-        rx_packets++;
         received = 1;
     }
     outb(NE2K_BASE+NE2K_BNRY,next==NE2K_PAGE_RX_START ? NE2K_PAGE_RX_STOP-1 : next-1);

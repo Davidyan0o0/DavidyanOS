@@ -45,7 +45,7 @@ int vbe_init(void)
 {
     if(screen) return 1;
     if(!vbe_boot()) return 0;
-    screen = vm_map_framebuffer(boot->physical,boot->pitch*boot->height);
+    screen = vm_map_mmio(boot->physical,boot->pitch*boot->height);
     if(!screen) return 0;
     width = boot->width;
     height = boot->height;
